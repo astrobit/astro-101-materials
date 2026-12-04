@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="description" content="Copy Expert TA gradebook scores into a Canvas gradebook import file, matched by student ID. Runs entirely in the browser.">
+    <meta name="keywords" content="Expert TA, Canvas, gradebook, grades, import, physics">
+    <meta name="author" content="Brian W. Mulligan">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Expert TA to Canvas Grade Sync</title>
+    <link rel="stylesheet" href="css/ETA-Canvas.css">
+    <!-- Global site tag (gtag.js) - Google Analytics -->
+<!--    <script async src="https://www.googletagmanager.com/gtag/js?id=G-0M15ZVRGK6"></script> -->
+<!--    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
+
+        gtag('config', 'G-0M15ZVRGK6');
+    </script>-->
+</head>
+<body>
+    <header class="app-header">
+        <div class="wrap">
+            <h1>Expert TA <span class="arrow" aria-hidden="true">→</span><span class="sr-only">to</span> Canvas Grade Sync</h1>
+            <p class="lede">Copy Expert TA scores into your Canvas gradebook, matched by student ID.</p>
+            <p class="privacy-note">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+                Files are read only by this browser and are never uploaded anywhere.
+            </p>
+        </div>
+    </header>
+
+    <main class="wrap">
+        <!-- Step 1: files (shared by both tools) -->
+        <section class="card" aria-labelledby="files-title">
+            <div class="card-head">
+                <span class="step">1</span>
+                <div>
+                    <h2 id="files-title">Add gradebook files</h2>
+                    <p class="muted">Add one CSV per Expert TA class and one Canvas gradebook export per Canvas course or section.</p>
+                </div>
+            </div>
+
+            <div class="dropzones">
+                <div class="dropzone" data-kind="eta">
+                    <input type="file" id="eta-input" accept=".csv,text/csv" multiple class="sr-only">
+                    <div class="dz-body">
+                        <strong>Expert TA gradebooks</strong>
+                        <span>Drop CSV files here or <label for="eta-input" class="link">browse</label></span>
+                    </div>
+                    <ul class="file-list" id="eta-list"></ul>
+                </div>
+                <div class="dropzone" data-kind="canvas">
+                    <input type="file" id="canvas-input" accept=".csv,text/csv" multiple class="sr-only">
+                    <div class="dz-body">
+                        <strong>Canvas gradebooks</strong>
+                        <span>Drop CSV files here or <label for="canvas-input" class="link">browse</label></span>
+                    </div>
+                    <ul class="file-list" id="canvas-list"></ul>
+                </div>
+            </div>
+
+            <div id="load-messages" class="messages" aria-live="polite"></div>
+
+            <details class="help">
+                <summary>How are students identified on Expert TA?</summary>
+                <ul>
+                    <li>Students are matched by their student ID (A#). Each student's A# must be entered as their student ID in Expert TA.</li>
+                    <li>If a student entered their NetID (or email address) instead of their A#, the app tries to match it against the student's Texas State email address in Canvas (the SIS Login ID). If the student used their NetID in Expert TA but doesn't use their Texas State email for their Canvas login, they will be flagged as unrecognized.</li>
+                    <li>A space between the A and the rest of the number, a lower-case "a", and missing leading zeros are ignored. These students are still matched, and they are listed in the <em>Check for issues</em> tab so they can be asked to correct their ID.</li>
+                    <li>Typos in the A# (such as swapped digits or a digit off by one) are not matched automatically. They are flagged, with the suggested Canvas student, in the <em>Check for issues</em> tab, and you can confirm each one on the <em>Sync grades</em> tab.</li>
+                    <li>If the ID is blank or doesn't match anyone, the student's Expert TA email is compared with their Canvas login (the NetID part is enough, so a mistyped domain still matches), and then their name. An exact name match (ignoring capitals and accents) is used automatically when only one Canvas student has that name.</li>
+                    <li>Looser name matches are only suggested, for you to confirm on the <em>Sync grades</em> tab. These include a nickname (Phil for Philip), first and last name swapped, a first initial, a one-letter typo in the last name, or a username or NetID typed as the name.</li>
+                </ul>
+            </details>
+
+            <details class="help">
+                <summary>What should students enter as their student ID on Expert TA?</summary>
+                <ul>
+                    <li>The best choice is the student's A#. It is unambiguous and always available in Canvas.</li>
+                    <li>If students use their NetID (the letter-number code, such as uxo12) and use their default Texas State email for their Canvas login, they can still be identified.</li>
+                </ul>
+            </details>
+
+            <details class="help">
+                <summary>Where do I get these files?</summary>
+                <ul>
+                    <li><strong>Canvas:</strong> open <em>Grades</em>, choose <em>Export → Export Entire Gradebook</em>. Make sure each assignment you want filled in already exists in Canvas.</li>
+                    <li><strong>Expert TA:</strong> export the class gradebook as a CSV file. Repeat for each Expert TA class.</li>
+                    <li><strong>Afterwards:</strong> in Canvas, open <em>Grades → Import</em> and upload the file this page creates. Canvas will show you every change before you confirm it.</li>
+                </ul>
+            </details>
+        </section>
+
+        <div class="tabs" role="tablist" aria-label="Tools">
+            <button type="button" role="tab" id="tab-sync" aria-controls="panel-sync" aria-selected="true">Sync grades</button>
+            <button type="button" role="tab" id="tab-ids" aria-controls="panel-ids" aria-selected="false" tabindex="-1">
+                Check for issues <span class="tab-badge" id="ids-badge" hidden></span>
+            </button>
+        </div>
+
+        <!-- Sync grades -->
+        <div id="panel-sync" role="tabpanel" aria-labelledby="tab-sync">
+            <section class="card" aria-labelledby="map-title">
+                <div class="card-head">
+                    <span class="step">2</span>
+                    <div>
+                        <h2 id="map-title">Match assignments</h2>
+                        <p class="muted">Choose the Canvas column that each Expert TA assignment should fill. Matching names are filled in for you, and your choices are remembered for next time. Tick <em>Complete / incomplete</em> for Canvas assignments graded that way: any non-zero Expert TA score gets full points.</p>
+                    </div>
+                </div>
+                <p class="empty" id="mapping-empty">Add at least one Expert TA file and one Canvas file to begin.</p>
+                <div id="mapping-wrap" hidden>
+                    <div class="toolbar">
+                        <span id="mapping-count" class="muted"></span>
+                        <button type="button" class="btn ghost small" id="clear-mapping">Clear all</button>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="mapping">
+                            <thead><tr><th>Expert TA assignment</th><th aria-hidden="true"></th><th>Canvas column</th><th class="center" title="Tick for Canvas assignments graded complete/incomplete. Any non-zero Expert TA score gets the assignment's full points; zero stays 0.">Complete / incomplete</th></tr></thead>
+                            <tbody id="mapping-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section class="card" aria-labelledby="build-title">
+                <div class="card-head">
+                    <span class="step">3</span>
+                    <div>
+                        <h2 id="build-title">Create the Canvas import file</h2>
+                        <p class="muted">Download the result and upload it in Canvas under <em>Grades → Import</em>.</p>
+                    </div>
+                </div>
+
+                <fieldset class="options">
+                    <legend>Options</legend>
+                    <div class="option">
+                        <span class="option-label">Blank or non-numeric Expert TA scores</span>
+                        <label><input type="radio" name="blank-mode" value="zero" checked> Enter 0</label>
+                        <label><input type="radio" name="blank-mode" value="skip"> Leave the Canvas grade unchanged</label>
+                    </div>
+                    <div class="option">
+                        <label><input type="checkbox" id="as-percent" checked> Expert TA scores are percentages: convert them to points using each Canvas assignment's “Points Possible”</label>
+                    </div>
+                    <div class="option">
+                        <label><input type="checkbox" id="only-mapped"> Include only the matched assignment columns (smaller file; Canvas leaves other columns alone)</label>
+                    </div>
+                    <div class="option">
+                        <label><input type="checkbox" id="use-postfix"> Add a label to the file name</label>
+                        <label for="postfix" class="sr-only">File name label</label>
+                        <input type="text" id="postfix" placeholder="e.g. PHYS1335-003" maxlength="40" spellcheck="false" autocomplete="off" disabled>
+                    </div>
+                    <p class="muted small filename-preview" id="filename-preview"></p>
+                </fieldset>
+
+                <div id="suggest-block" hidden>
+                    <h3>Students whose ID didn't match</h3>
+                    <p class="muted">These Expert TA students look like Canvas students, based on the reasons shown. Tick the ones you're sure about to include their scores.</p>
+                    <div class="toolbar"><button type="button" class="btn ghost small" id="accept-all">Tick all</button></div>
+                    <ul class="suggest-list" id="suggest-list"></ul>
+                </div>
+                <p id="unmatched-note" class="note warn" hidden></p>
+
+                <div class="actions">
+                    <button type="button" class="btn primary" id="build-btn" disabled>Create import file</button>
+                </div>
+                <div id="results" aria-live="polite"></div>
+            </section>
+        </div>
+
+        <!-- Check IDs -->
+        <div id="panel-ids" role="tabpanel" aria-labelledby="tab-ids" hidden>
+            <section class="card" aria-labelledby="ids-title">
+                <div class="card-head">
+                    <span class="step">✓</span>
+                    <div>
+                        <h2 id="ids-title">Check student IDs</h2>
+                        <p class="muted">Run this at the start of the semester to find Expert TA students whose ID is missing, mistyped, or not in Canvas, then email them to fix it in Expert TA.</p>
+                    </div>
+                </div>
+
+                <div class="id-settings">
+                    <label for="id-pattern">Expected ID format</label>
+                    <input type="text" id="id-pattern" spellcheck="false" autocomplete="off">
+                    <button type="button" class="btn ghost small" id="id-pattern-reset">Reset</button>
+                    <span class="muted small" id="id-pattern-help">The default <code>^A\d{8}$</code> means the letter A followed by 8 digits.</span>
+                </div>
+
+                <p class="empty" id="ids-empty">Add at least one Expert TA file. Add the Canvas files too, so IDs can be checked against your roster.</p>
+                <div id="ids-wrap" hidden>
+                    <div class="chips" id="ids-summary"></div>
+                    <div class="toolbar">
+                        <label for="ids-filter" class="sr-only">Show</label>
+                        <select id="ids-filter">
+                            <option value="issues">Needs attention</option>
+                            <option value="eta">All Expert TA students</option>
+                            <option value="canvas">Canvas students not found in Expert TA</option>
+                        </select>
+                        <span class="spacer"></span>
+                        <button type="button" class="btn ghost small" id="copy-emails" title="Email addresses of every student who should correct their ID in Expert TA">Copy emails</button>
+                        <button type="button" class="btn ghost small" id="export-issues">Download list (CSV)</button>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="ids">
+                            <thead><tr><th>Status</th><th>Student</th><th>Email / login</th><th>ID entered</th><th>Problem</th><th>Likely Canvas match</th></tr></thead>
+                            <tbody id="ids-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty" id="ids-none" hidden>Nothing to show here.</p>
+                </div>
+            </section>
+
+            <section class="card" aria-labelledby="grades-title">
+                <div class="card-head">
+                    <span class="step">±</span>
+                    <div>
+                        <h2 id="grades-title">Grade changes to review</h2>
+                        <p class="muted">Compares each grade the import would enter with the grade already in Canvas, using the assignment matches and options on the Sync grades tab. Tick <em>Keep Canvas grade</em> to leave a higher Canvas grade as it is; the choice is remembered, and it stops applying once the Expert TA grade catches up.</p>
+                    </div>
+                </div>
+                <p class="empty" id="grades-empty">Add at least one Expert TA file and one Canvas file to begin.</p>
+                <div id="grades-wrap" hidden>
+                    <div class="toolbar">
+                        <label for="grade-flag-mode">Flag when</label>
+                        <select id="grade-flag-mode">
+                            <option value="down">the Canvas grade is higher (grade goes down)</option>
+                            <option value="up">the Canvas grade is lower (grade goes up)</option>
+                            <option value="either">the grade changes either way</option>
+                        </select>
+                        <span class="spacer"></span>
+                        <button type="button" class="btn ghost small" id="export-grades">Download list (CSV)</button>
+                    </div>
+                    <details class="flag-ignore">
+                        <summary>Assignments to ignore in this check (<span id="flag-ignore-count">none ignored</span>)</summary>
+                        <div class="ignore-list" id="flag-ignore-list"></div>
+                    </details>
+                    <p class="muted small grades-summary" id="grades-summary"></p>
+                    <div class="table-scroll" id="grades-table">
+                        <table class="grades">
+                            <thead><tr><th class="center keep-col"><span id="keep-head" title="Tick to keep the higher Canvas grade instead of the Expert TA grade">Keep Canvas grade</span>
+                                <span class="keep-actions">
+                                    <button type="button" class="btn ghost tiny" id="keep-all" hidden title="Keep the Canvas grade for every flagged grade that would go down">Keep all</button>
+                                    <button type="button" class="btn ghost tiny" id="keep-none" hidden>Untick all</button>
+                                </span></th><th>Student</th><th>Assignment</th><th class="num">Canvas now</th><th class="num">From Expert TA</th><th class="num">Change</th></tr></thead>
+                            <tbody id="grades-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <footer class="app-footer">
+        <p>
+            Copyright (c) 2025-2026, Brian W. Mulligan
+            <a href="https://www.iubenda.com/privacy-policy/91469080" class="iubenda-white iubenda-noiframe iubenda-embed iubenda-noiframe " title="Privacy Policy ">Privacy Policy</a>
+            <script type="text/javascript">(function (w, d) { var loader = function () { var s = d.createElement("script"), tag = d.getElementsByTagName("script")[0]; s.src = "https://cdn.iubenda.com/iubenda.js"; tag.parentNode.insertBefore(s, tag); }; if (w.addEventListener) { w.addEventListener("load", loader, false); } else if (w.attachEvent) { w.attachEvent("onload", loader); } else { w.onload = loader; } })(window, document);</script>
+        </p>
+    </footer>
+
+    <div class="toast" id="toast" role="status" hidden></div>
+    <script type="text/javascript" src="scripts/ETA-Canvas.js"></script>
+</body>
+</html>

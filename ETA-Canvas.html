@@ -94,6 +94,7 @@
 
         <div class="tabs" role="tablist" aria-label="Tools">
             <button type="button" role="tab" id="tab-sync" aria-controls="panel-sync" aria-selected="true">Sync grades</button>
+            <button type="button" role="tab" id="tab-students" aria-controls="panel-students" aria-selected="false" tabindex="-1">Students</button>
             <button type="button" role="tab" id="tab-ids" aria-controls="panel-ids" aria-selected="false" tabindex="-1">
                 Check for issues <span class="tab-badge" id="ids-badge" hidden></span>
             </button>
@@ -170,6 +171,51 @@
         </div>
 
         <!-- Check IDs -->
+        <!-- Students: roster and matches -->
+        <div id="panel-students" role="tabpanel" aria-labelledby="tab-students" hidden>
+            <section class="card" aria-labelledby="roster-title">
+                <div class="card-head">
+                    <span class="step" aria-hidden="true">≡</span>
+                    <div>
+                        <h2 id="roster-title">Students</h2>
+                        <p class="muted">Every student and how their Expert TA record is matched to Canvas. To change a match, pick a different student in the last column. Matches you set take priority over the automatic ones, are used for the import, and are remembered next time.</p>
+                    </div>
+                </div>
+                <p class="empty" id="roster-empty">Add at least one Expert TA file and one Canvas file to see the roster.</p>
+                <div id="roster-wrap" hidden>
+                    <div class="toolbar">
+                        <div class="segmented" role="radiogroup" aria-label="Roster">
+                            <label><input type="radio" name="roster-view" value="eta" checked> Expert TA roster</label>
+                            <label><input type="radio" name="roster-view" value="canvas"> Canvas roster</label>
+                        </div>
+                        <label for="roster-filter" class="sr-only">Show</label>
+                        <select id="roster-filter">
+                            <option value="all">All students</option>
+                            <option value="review">Not matched, suggested or corrected</option>
+                            <option value="unmatched">Not matched</option>
+                            <option value="matched">Matched</option>
+                            <option value="changed">Changed by you</option>
+                        </select>
+                        <label for="roster-search" class="sr-only">Search</label>
+                        <input type="search" id="roster-search" placeholder="Search name, A#, NetID, email…" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="toolbar">
+                        <span class="muted small" id="roster-count"></span>
+                        <span class="spacer"></span>
+                        <button type="button" class="btn ghost small" id="roster-reset" disabled>Undo my changes</button>
+                        <button type="button" class="btn ghost small" id="roster-export">Download roster (CSV)</button>
+                    </div>
+                    <div class="table-scroll roster-scroll">
+                        <table class="roster">
+                            <thead><tr><th>Match</th><th>Name</th><th>A#</th><th>NetID</th><th>Email</th><th>Section</th><th id="roster-match-head">Canvas student</th></tr></thead>
+                            <tbody id="roster-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty" id="roster-none" hidden>No students match this filter.</p>
+                </div>
+            </section>
+        </div>
+
         <div id="panel-ids" role="tabpanel" aria-labelledby="tab-ids" hidden>
             <section class="card" aria-labelledby="ids-title">
                 <div class="card-head">

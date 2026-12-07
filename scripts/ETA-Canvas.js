@@ -27,7 +27,8 @@ const STORE = {
     mapping: 'etaCanvasSync.mapping.v1', idPattern: 'etaCanvasSync.idPattern.v1',
     postfix: 'etaCanvasSync.postfix.v1', gradeFlag: 'etaCanvasSync.gradeFlag.v2',
     complete: 'etaCanvasSync.completeColumns.v1', flagIgnore: 'etaCanvasSync.flagIgnore.v1',
-    keep: 'etaCanvasSync.keepCanvas.v1',
+    keep: 'etaCanvasSync.keepCanvas.v1', overrides: 'etaCanvasSync.overrides.v1',
+    rosterView: 'etaCanvasSync.rosterView.v1',
 };
 
 // ---------- State ----------
@@ -48,7 +49,13 @@ const state = {
     // "<SIS User ID>|<Canvas column>" where the instructor chose to keep a higher Canvas grade.
     // Applies only while the Canvas grade is higher than the Expert TA grade.
     keep: new Set(loadStoredEarly('etaCanvasSync.keepCanvas.v1')),
+    // Matches set by hand on the Students tab: Expert TA record key -> Canvas SIS User ID,
+    // or null for "not in Canvas". These take priority over every automatic rule.
+    overrides: new Map(Object.entries(loadObjectEarly('etaCanvasSync.overrides.v1'))),
 };
+function loadObjectEarly(key) {
+    try { const v = JSON.parse(localStorage.getItem(key)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { return {}; }
+}
 const keepKey = (person, canvasTitle) => person.id + '|' + canvasTitle;
 function loadStoredEarly(key) {
     try { return JSON.parse(localStorage.getItem(key)) || []; } catch (e) { return []; }
@@ -571,11 +578,26 @@ function computeMatches() {
     const idx = buildCanvasIndex();
     state.canvasPeople = idx.people;
     const taken = new Set();
+    // Matches set by hand come first
+    for (const s of students) {
+        s.manual = false;
+        s.manualNone = false;
+        if (!state.overrides.has(s.key)) continue;
+        const v = state.overrides.get(s.key);
+        if (v === null) { s.manual = true; s.manualNone = true; continue; }
+        const p = idx.byId.get(v);
+        if (p) { s.manual = true; s.manualPerson = p; taken.add(p); } // a student no longer in Canvas: ignore
+    }
     for (const s of students) {
         s.matchHow = null;
         s.matchedBy = null;
         s.nameConflict = null;
         s.duplicateOwner = false;
+        if (s.manual) {
+            s.match = s.manualNone ? null : s.manualPerson;
+            if (s.match) { s.matchHow = 'Matched by you on the Students tab'; s.matchedBy = 'manual'; }
+            continue;
+        }
         s.match = s.id && !s.duplicate ? idx.byId.get(s.id) || null : null;
         // The ID belongs to a Canvas student with a completely different name (e.g. a classmate's ID)
         if (s.match && namesConflict(s, s.match)) { s.nameConflict = s.match; s.match = null; }
@@ -584,7 +606,7 @@ function computeMatches() {
     // Several Expert TA students typed the same ID: give it to the one whose
     // name matches the Canvas student, if exactly one does.
     const dupGroups = new Map();
-    for (const s of students) if (s.duplicate) dupGroups.set(s.id, (dupGroups.get(s.id) || []).concat(s));
+    for (const s of students) if (s.duplicate && !s.manual) dupGroups.set(s.id, (dupGroups.get(s.id) || []).concat(s));
     for (const [id, group] of dupGroups) {
         const p = idx.byId.get(id);
         if (!p) continue;
@@ -592,18 +614,18 @@ function computeMatches() {
         if (owners.length === 1) { owners[0].match = p; owners[0].duplicateOwner = true; taken.add(p); }
     }
     for (const s of students) {
-        if (s.match || s.duplicate || s.nameConflict) continue;
+        if (s.match || s.manual || s.duplicate || s.nameConflict) continue;
         const hit = autoCorrect(s, idx, taken);
         if (hit) { s.match = hit.person; s.matchHow = hit.how; taken.add(hit.person); }
     }
     // ID blank or unrecognisable (and not a likely typo): try the email address, then the name
     for (const s of students) {
-        if (s.match || s.duplicate || s.nameConflict || idLooksLikeTypo(s, idx, taken)) continue;
+        if (s.match || s.manual || s.duplicate || s.nameConflict || idLooksLikeTypo(s, idx, taken)) continue;
         const hit = matchByEmailOrName(s, idx, taken);
         if (hit) { s.match = hit.person; s.matchHow = hit.how; s.matchedBy = 'fallback'; taken.add(hit.person); }
     }
     for (const s of students) {
-        s.suggestion = !s.match && idx.people.length ? findSuggestion(s, idx, taken) : null;
+        s.suggestion = !s.match && !s.manual && idx.people.length ? findSuggestion(s, idx, taken) : null;
     }
     state.canvasOnly = idx.people.filter((p) => !taken.has(p));
     // forget ticked suggestions that no longer apply
@@ -656,6 +678,7 @@ async function reloadAll() {
     renderResults();
     renderIdCheck();
     renderGradeFlags();
+    renderStudents();
     updateFileNamePreview();
 }
 
@@ -824,6 +847,7 @@ function renderSuggestions() {
         box.addEventListener('change', () => {
             if (box.checked) state.accepted.add(s.key); else state.accepted.delete(s.key);
             renderGradeFlags();
+            renderStudents();
         });
         return el('li', {}, el('label', {}, box, el('span', {},
             el('strong', { text: describeEta(s) }),
@@ -842,6 +866,7 @@ $('#accept-all').addEventListener('click', () => {
     for (const s of state.eta.students) if (!s.match && s.suggestion && s.suggestion.person) state.accepted.add(s.key);
     renderSuggestions();
     renderGradeFlags();
+    renderStudents();
 });
 
 for (const r of document.querySelectorAll('input[name="blank-mode"]')) r.addEventListener('change', updateMappingStatus);
@@ -1050,6 +1075,16 @@ function classifyStudents() {
         let studentFix = false;
         const raise = (to) => { if (to === 'bad' || level === 'ok') level = to; };
         const raw = s.rawId.trim();
+        if (s.manual) {
+            if (s.manualNone) {
+                problems.push('Marked by you as not in Canvas (Students tab)'); raise('warn');
+            } else {
+                problems.push('Matched by you on the Students tab');
+                if (normId(raw) !== s.match.id) { raise('warn'); studentFix = true; problems.push(raw ? 'Expert TA ID differs from Canvas' : 'No ID entered'); }
+            }
+            if (s.emails.length > 1) problems.push(`${s.emails.length} Expert TA accounts with this ID; best scores combined`);
+            return { s, level, problems, studentFix };
+        }
         if (!raw && s.matchHow) {
             problems.push(s.matchHow); raise('warn'); studentFix = true;
         } else if (!raw) {
@@ -1311,6 +1346,224 @@ function updateIssuesBadge() {
     badge.textContent = n;
 }
 
+// ---------- Students tab: roster and matches ----------
+
+// The Canvas student an Expert TA record writes to: its match, or a suggestion ticked on the Sync tab
+function effectiveMatch(s) {
+    if (s.match) return s.match;
+    if (state.accepted.has(s.key) && s.suggestion && s.suggestion.person) return s.suggestion.person;
+    return null;
+}
+
+// "PHYS.1335 - General Physics … and PHYS.1335.005" -> "005"
+function sectionNumbers(section) {
+    const nums = [...String(section).matchAll(/\.(\d{3})\b/g)].map((m) => m[1]);
+    return nums.length ? [...new Set(nums)].join(', ') : section;
+}
+
+function netIdOf(email) {
+    const e = String(email || '').toLowerCase().trim();
+    return /@txstate\.edu$/.test(e) ? e.split('@')[0] : '';
+}
+
+// Short status for an Expert TA record: [pill class, label, detail]
+function matchStatus(s) {
+    if (s.manualNone) return ['info', 'Not matched (you)', 'Marked by you as not in Canvas'];
+    if (s.matchedBy === 'manual') return ['info', 'Set by you', 'Matched by you'];
+    if (s.match && !s.matchHow) return ['ok', 'ID', s.duplicateOwner ? 'Same ID as another Expert TA student; name matches Canvas' : 'Matched by ID'];
+    if (s.match) return ['ok', 'Auto', s.matchHow];
+    if (effectiveMatch(s)) return ['ok', 'Confirmed', 'Suggestion ticked on the Sync grades tab'];
+    if (s.suggestion && s.suggestion.person) return ['warn', 'Suggested', 'Not used until confirmed'];
+    return ['bad', 'Not matched', s.duplicate ? 'Another Expert TA student entered the same ID' : s.nameConflict ? 'ID belongs to a different Canvas student' : 'No Canvas match found'];
+}
+
+function setOverride(keys, personId) {
+    for (const k of [].concat(keys)) {
+        if (personId === undefined) state.overrides.delete(k);
+        else state.overrides.set(k, personId);
+        state.accepted.delete(k);
+    }
+    saveStored(STORE.overrides, Object.fromEntries(state.overrides));
+    refreshAfterMatchChange();
+}
+
+function refreshAfterMatchChange() {
+    computeMatches();
+    renderSuggestions();
+    renderIdCheck();
+    renderGradeFlags();
+    renderStudents();
+    if (state.outputs[0]) { state.outputs = [buildOutputs()]; renderResults(); }
+}
+
+const sortByName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+const etaLabel = (s) => `${describeEta(s)} — ${s.rawId.trim() ? s.rawId.trim() : 'no ID'}${s.email ? ' · ' + s.email : ''}`;
+const canvasLabel = (p) => `${p.name} — ${p.rawId}${p.section ? ' · ' + sectionNumbers(p.section) : ''}`;
+
+// A select that only builds its long option list when first opened, so a big roster stays fast
+function lazySelect(current, emptyLabel, buildOptions, onChange, ariaLabel) {
+    const select = el('select', { class: 'roster-select', 'aria-label': ariaLabel });
+    select.append(el('option', { value: '', text: emptyLabel }));
+    if (current) select.append(el('option', { value: current.value, text: current.text, selected: true }));
+    let filled = false;
+    const fill = () => {
+        if (filled) return;
+        filled = true;
+        const keep = select.value;
+        select.replaceChildren(el('option', { value: '', text: emptyLabel }), ...buildOptions());
+        select.value = keep;
+    };
+    select.addEventListener('mousedown', fill);
+    select.addEventListener('focus', fill);
+    select.addEventListener('keydown', fill);
+    select.addEventListener('change', () => onChange(select.value));
+    return select;
+}
+
+function rosterRows() {
+    const view = document.querySelector('input[name="roster-view"]:checked').value;
+    const students = state.eta ? state.eta.students : [];
+    const people = state.canvasPeople;
+    const rows = [];
+    if (view === 'eta') {
+        for (const s of students) {
+            const p = effectiveMatch(s);
+            const [cls, label, detail] = matchStatus(s);
+            rows.push({
+                kind: 'eta', s, p, cls, label, detail,
+                name: describeEta(s), nameSub: p && normText(p.name) !== normText(describeEta(s)) ? `Canvas: ${p.name}` : '',
+                aNum: p ? p.rawId : s.rawId.trim(), aSub: p && normId(s.rawId) !== p.id ? (s.rawId.trim() ? `entered “${s.rawId.trim()}”` : 'no ID entered') : '',
+                netId: p ? p.login.split('@')[0] : netIdOf(s.email),
+                email: s.email, emailSub: p && p.login && p.login.toLowerCase() !== s.email.toLowerCase() ? `Canvas: ${p.login}` : '',
+                section: p ? sectionNumbers(p.section) : '', sectionFull: p ? p.section : '',
+                unmatched: !p, changed: s.manual,
+            });
+        }
+    } else {
+        const linked = new Map();
+        for (const s of students) { const p = effectiveMatch(s); if (p) linked.set(p, (linked.get(p) || []).concat(s)); }
+        for (const p of people) {
+            const recs = linked.get(p) || [];
+            const first = recs[0];
+            const [cls, label, detail] = first ? matchStatus(first) : ['bad', 'No Expert TA record', 'Not found in Expert TA'];
+            rows.push({
+                kind: 'canvas', p, recs, cls, label, detail,
+                name: p.name, nameSub: first && normText(describeEta(first)) !== normText(p.name) ? `Expert TA: ${describeEta(first)}` : '',
+                aNum: p.rawId, aSub: first && normId(first.rawId) !== p.id ? (first.rawId.trim() ? `Expert TA: “${first.rawId.trim()}”` : 'Expert TA: no ID') : '',
+                netId: p.login.split('@')[0], email: p.login,
+                emailSub: first && first.email && first.email.toLowerCase() !== p.login.toLowerCase() ? `Expert TA: ${first.email}` : '',
+                section: sectionNumbers(p.section), sectionFull: p.section,
+                unmatched: !first, changed: recs.some((s) => s.manual),
+            });
+        }
+    }
+    rows.sort((a, b) => sortByName(a.name, b.name));
+    return { view, rows };
+}
+
+function renderStudents() {
+    const ready = !!state.eta && state.canvasPeople.length > 0;
+    $('#roster-empty').hidden = ready;
+    $('#roster-wrap').hidden = !ready;
+    const nOver = state.overrides.size;
+    $('#roster-reset').disabled = nOver === 0;
+    $('#roster-reset').textContent = nOver ? `Undo my changes (${nOver})` : 'Undo my changes';
+    if (!ready) return;
+
+    const { view, rows } = rosterRows();
+    const filter = $('#roster-filter').value;
+    const q = normText($('#roster-search').value);
+    const shown = rows.filter((r) => {
+        if (filter === 'matched' && r.unmatched) return false;
+        if (filter === 'unmatched' && !r.unmatched) return false;
+        if (filter === 'changed' && !r.changed) return false;
+        if (filter === 'review' && !(r.unmatched || r.cls !== 'ok')) return false;
+        if (q) {
+            const hay = normText([r.name, r.nameSub, r.aNum, r.aSub, r.netId, r.email, r.emailSub, r.section, r.sectionFull].join(' '));
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    const matched = rows.filter((r) => !r.unmatched).length;
+    $('#roster-count').textContent = `${view === 'eta' ? 'Expert TA' : 'Canvas'} roster: ${rows.length} students, ${matched} matched, ${rows.length - matched} not matched` +
+        (shown.length !== rows.length ? ` · showing ${shown.length}` : '');
+    $('#roster-match-head').textContent = view === 'eta' ? 'Canvas student' : 'Expert TA record';
+
+    const canvasOptions = () => [...state.canvasPeople].sort((a, b) => sortByName(a.name, b.name))
+        .map((p) => el('option', { value: p.id, text: canvasLabel(p) }));
+    const etaOptions = () => [...state.eta.students].sort((a, b) => sortByName(describeEta(a), describeEta(b)))
+        .map((s) => el('option', { value: s.key, text: etaLabel(s) }));
+
+    const sub = (t, title) => (t ? el('span', { class: 'sub', text: t, title }) : null);
+    $('#roster-body').replaceChildren(...shown.map((r) => {
+        let matchCell;
+        if (r.kind === 'eta') {
+            const { s, p } = r;
+            const select = lazySelect(p ? { value: p.id, text: canvasLabel(p) } : null, '— Not matched —', canvasOptions,
+                (v) => setOverride(s.key, v === '' ? null : v), `Canvas student for ${describeEta(s)}`);
+            const extra = [];
+            if (!p && s.suggestion && s.suggestion.person) {
+                const sp = s.suggestion.person;
+                extra.push(el('span', { class: 'sub' }, `Suggested: ${sp.name} (${s.suggestion.reasons.join(', ')}) `,
+                    el('button', { type: 'button', class: 'btn ghost tiny inline', text: 'Use', onclick: () => setOverride(s.key, sp.id) })));
+            }
+            if (s.manual) extra.push(el('button', { type: 'button', class: 'link-btn', text: 'Undo', title: 'Go back to the automatic match', onclick: () => setOverride(s.key, undefined) }));
+            matchCell = el('td', { class: 'match-cell' }, select, extra);
+        } else {
+            const { p, recs } = r;
+            const first = recs[0];
+            const select = lazySelect(first ? { value: first.key, text: etaLabel(first) } : null, '— No Expert TA record —', etaOptions,
+                (v) => {
+                    if (v === '') setOverride(recs.map((x) => x.key), null);
+                    else setOverride(v, p.id);
+                }, `Expert TA record for ${p.name}`);
+            const extra = recs.slice(1).map((x) => el('span', { class: 'sub' }, `Also: ${etaLabel(x)} `,
+                el('button', { type: 'button', class: 'link-btn', text: 'Unlink', onclick: () => setOverride(x.key, null) })));
+            if (recs.some((x) => x.manual)) extra.push(el('button', { type: 'button', class: 'link-btn', text: 'Undo', title: 'Go back to the automatic match', onclick: () => setOverride(recs.filter((x) => x.manual).map((x) => x.key), undefined) }));
+            matchCell = el('td', { class: 'match-cell' }, select, extra);
+        }
+        return el('tr', { class: r.changed ? 'changed' : null },
+            el('td', {}, el('span', { class: `pill ${r.cls}`, text: r.label, title: r.detail })),
+            el('td', {}, r.name, sub(r.nameSub)),
+            el('td', { class: 'id' }, r.aNum || '—', sub(r.aSub)),
+            el('td', { class: 'id', text: r.netId || '—' }),
+            el('td', { class: 'email' }, r.email || '—', sub(r.emailSub)),
+            el('td', { title: r.sectionFull, text: r.section || '—' }),
+            matchCell);
+    }));
+    $('#roster-none').hidden = shown.length > 0;
+}
+
+for (const r of document.querySelectorAll('input[name="roster-view"]')) {
+    r.checked = r.value === loadStored(STORE.rosterView, 'eta');
+    r.addEventListener('change', () => { saveStored(STORE.rosterView, r.value); renderStudents(); });
+}
+$('#roster-filter').addEventListener('change', renderStudents);
+$('#roster-search').addEventListener('input', renderStudents);
+$('#roster-reset').addEventListener('click', () => {
+    if (!state.overrides.size) return;
+    if (!window.confirm(`Undo the ${state.overrides.size} match${state.overrides.size === 1 ? '' : 'es'} you set by hand and go back to automatic matching?`)) return;
+    state.overrides.clear();
+    saveStored(STORE.overrides, {});
+    refreshAfterMatchChange();
+});
+$('#roster-export').addEventListener('click', () => {
+    if (!state.eta) return;
+    const rows = [['Match', 'Canvas name', 'A#', 'NetID', 'Canvas email', 'Section', 'Expert TA name', 'Expert TA ID entered', 'Expert TA email']];
+    const seen = new Set();
+    for (const s of state.eta.students) {
+        const p = effectiveMatch(s);
+        if (p) seen.add(p);
+        rows.push([matchStatus(s)[1], p ? p.name : '', p ? p.rawId : '', p ? p.login.split('@')[0] : netIdOf(s.email), p ? p.login : '',
+            p ? sectionNumbers(p.section) : '', describeEta(s), s.rawId.trim(), s.email]);
+    }
+    for (const p of state.canvasPeople) {
+        if (!seen.has(p)) rows.push(['No Expert TA record', p.name, p.rawId, p.login.split('@')[0], p.login, sectionNumbers(p.section), '', '', '']);
+    }
+    downloadText(toCSV(rows), `ETA-Canvas-Students-${todayISO()}.csv`);
+});
+
 // ---------- Misc UI ----------
 
 $('#clear-mapping').addEventListener('click', () => {
@@ -1331,7 +1584,7 @@ function toast(text) {
 }
 
 // Tabs
-const tabs = [$('#tab-sync'), $('#tab-ids')];
+const tabs = [$('#tab-sync'), $('#tab-students'), $('#tab-ids')];
 function selectTab(tab) {
     for (const t of tabs) {
         const on = t === tab;

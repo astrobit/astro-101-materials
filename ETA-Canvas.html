@@ -148,11 +148,11 @@
                         <label><input type="checkbox" id="only-mapped"> Include only the matched assignment columns (smaller file; Canvas leaves other columns alone)</label>
                     </div>
                     <div class="option">
-                        <label><input type="checkbox" id="use-postfix"> Add a label to the file name</label>
+                        <label><input type="checkbox" id="use-postfix"> Add a label to the file names</label>
                         <label for="postfix" class="sr-only">File name label</label>
                         <input type="text" id="postfix" placeholder="e.g. PHYS1335-003" maxlength="40" spellcheck="false" autocomplete="off" disabled>
                     </div>
-                    <p class="muted small filename-preview" id="filename-preview"></p>
+                    <div class="output-names" id="output-names" hidden></div>
                 </fieldset>
 
                 <div id="suggest-block" hidden>

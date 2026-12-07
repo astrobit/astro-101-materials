@@ -945,7 +945,7 @@ function buildOutputs() {
         for (const [k, c] of kept) if (!written.has(k)) allKept.push(c);
         return {
             source: f.fileName,
-            fileName: outputFileName(fileIdx, state.canvas.length),
+            fileIdx,
             text: toCSV(outRows, f.csv.eol, f.csv.bom),
             students: updatedStudents.size,
             changed: changes.length,
@@ -957,8 +957,9 @@ function buildOutputs() {
     return { outputs, notImported, conflicts, mapCount: maps.length, changes: allChanges, kept: allKept };
 }
 
-// ---------- Output file name ----------
-// ETA-Canvas-Import-<yyyy-mm-dd>[-<label>].csv, plus -1, -2 … when there are several Canvas files
+// ---------- Output file names ----------
+// Default: <Canvas file name>-Import[-<label>].csv. Each name can be changed by hand in step 3;
+// a changed name is kept (for this visit) until reset, even if the label changes.
 
 function todayISO() {
     const d = new Date();
@@ -970,26 +971,72 @@ function cleanPostfix(text) {
     return String(text).trim().replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-.]+|[-.]+$/g, '');
 }
 
-function outputFileName(index = 0, count = 1) {
-    const post = $('#use-postfix').checked ? cleanPostfix($('#postfix').value) : '';
-    return `ETA-Canvas-Import-${todayISO()}${post ? '-' + post : ''}${count > 1 ? '-' + (index + 1) : ''}.csv`;
+// Make a typed name safe to save: no path or reserved characters, always ending in .csv
+function cleanFileName(text) {
+    let n = String(text).trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/^\.+/, '');
+    n = n.replace(/\.csv$/i, '').trim();
+    return n ? n + '.csv' : '';
 }
 
-function updateFileNamePreview() {
-    $('#postfix').disabled = !$('#use-postfix').checked;
-    const n = Math.max(state.canvas.length, 1);
-    $('#filename-preview').textContent = n > 1
-        ? `File names: ${outputFileName(0, n)} … ${outputFileName(n - 1, n)}`
-        : `File name: ${outputFileName()}`;
-    saveStored(STORE.postfix, { on: $('#use-postfix').checked, text: $('#postfix').value });
+const customNames = new Map(); // Canvas source file name -> name typed by the user
+
+function defaultOutputName(fileIdx) {
+    const post = $('#use-postfix').checked ? cleanPostfix($('#postfix').value) : '';
+    return `${baseName(state.canvas[fileIdx].fileName)}-Import${post ? '-' + post : ''}.csv`;
 }
+
+// Final names for every Canvas file, made unique if two would be the same
+function outputNames() {
+    const used = new Set();
+    return state.canvas.map((f, i) => {
+        let name = customNames.get(f.fileName) || defaultOutputName(i);
+        const stem = name.replace(/\.csv$/i, '');
+        for (let n = 2; used.has(name.toLowerCase()); n++) name = `${stem}-${n}.csv`;
+        used.add(name.toLowerCase());
+        return name;
+    });
+}
+
+const outputFileName = (fileIdx) => outputNames()[fileIdx];
+
+function renderOutputNames() {
+    $('#postfix').disabled = !$('#use-postfix').checked;
+    saveStored(STORE.postfix, { on: $('#use-postfix').checked, text: $('#postfix').value });
+    const box = $('#output-names');
+    box.hidden = state.canvas.length === 0;
+    const names = outputNames();
+    // keep focus and cursor in a box the user is typing in
+    const active = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.source : null;
+    box.replaceChildren(el('p', { class: 'option-label', text: state.canvas.length > 1 ? 'Output files' : 'Output file' }),
+        ...state.canvas.map((f, i) => {
+            const input = el('input', { type: 'text', class: 'outname', value: names[i], spellcheck: 'false', autocomplete: 'off',
+                'aria-label': `Output file name for ${f.fileName}`, 'data-source': f.fileName });
+            input.addEventListener('change', () => {
+                const cleaned = cleanFileName(input.value);
+                if (!cleaned || cleaned === defaultOutputName(i)) customNames.delete(f.fileName);
+                else customNames.set(f.fileName, cleaned);
+                renderOutputNames();
+                if (state.outputs[0]) renderResults();
+            });
+            input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+            const reset = customNames.has(f.fileName)
+                ? el('button', { type: 'button', class: 'link-btn', text: 'Reset', title: 'Go back to the default name', onclick: () => {
+                    customNames.delete(f.fileName); renderOutputNames(); if (state.outputs[0]) renderResults(); } })
+                : null;
+            return el('div', { class: 'outname-row' },
+                el('span', { class: 'muted small outname-src', text: `From ${f.fileName}` }), input, reset);
+        }));
+    if (active) { const again = box.querySelector(`input[data-source="${CSS.escape(active)}"]`); if (again) again.focus(); }
+}
+const updateFileNamePreview = renderOutputNames;
 
 {
     const saved = loadStored(STORE.postfix, { on: false, text: '' });
     $('#use-postfix').checked = !!saved.on;
     $('#postfix').value = saved.text || '';
-    $('#use-postfix').addEventListener('change', updateFileNamePreview);
-    $('#postfix').addEventListener('input', updateFileNamePreview);
+    const onPostfix = () => { renderOutputNames(); if (state.outputs[0]) renderResults(); };
+    $('#use-postfix').addEventListener('change', onPostfix);
+    $('#postfix').addEventListener('input', onPostfix);
 }
 
 function downloadText(text, fileName) {
@@ -1007,7 +1054,7 @@ $('#build-btn').addEventListener('click', () => {
     state.outputs = [buildOutputs()];
     renderResults();
     const r = state.outputs[0];
-    if (r.outputs.length === 1) downloadText(r.outputs[0].text, r.outputs[0].fileName);
+    if (r.outputs.length === 1) downloadText(r.outputs[0].text, outputFileName(r.outputs[0].fileIdx));
 });
 
 function renderResults() {
@@ -1017,9 +1064,9 @@ function renderResults() {
 
     const files = el('ul', { class: 'result-files' }, r.outputs.map((o) => el('li', {},
         el('div', { class: 'ftext' },
-            el('div', { class: 'fname', text: o.fileName }),
+            el('div', { class: 'fname', text: outputFileName(o.fileIdx) }),
             el('div', { class: 'muted small', text: `${r.outputs.length > 1 ? `From ${o.source} · ` : ''}${o.students} students updated · ${o.changed} grades changed · ${o.columns} columns` })),
-        el('button', { type: 'button', class: 'btn primary small', text: 'Download', onclick: () => downloadText(o.text, o.fileName) }))));
+        el('button', { type: 'button', class: 'btn primary small', text: 'Download', onclick: () => downloadText(o.text, outputFileName(o.fileIdx)) }))));
 
     const parts = [
         el('p', { class: 'note ok', text: r.outputs.length === 1

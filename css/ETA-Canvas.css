@@ -253,7 +253,6 @@ table.grades .sub { display: block; color: var(--muted); font-size: .8rem; }
 .grades-summary { margin-bottom: 10px; }
 #postfix { width: 200px; padding: 5px 9px; font-size: .9rem; }
 #postfix:disabled { opacity: .5; }
-.filename-preview { margin: 6px 0 2px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 #grades-table { max-height: 480px; overflow-y: auto; }
 #grades-table thead th { position: sticky; top: 0; z-index: 1; }
 
@@ -297,3 +296,12 @@ table.roster tr.changed td:first-child { box-shadow: inset 3px 0 0 var(--accent)
 .link-btn { background: none; border: 0; padding: 0; margin-top: 4px; font: inherit; font-size: .8rem; color: var(--accent); text-decoration: underline; cursor: pointer; display: inline-block; }
 .link-btn + .link-btn { margin-left: 10px; }
 #roster-count { flex: 1; }
+
+/* Output file names */
+.output-names { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; font-size: .9rem; }
+.output-names .option-label { margin: 0; }
+.outname-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) 3.5em; gap: 4px 10px; align-items: center; }
+.outname-src { overflow-wrap: anywhere; }
+input.outname { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85rem; padding: 6px 9px; width: 100%; }
+.outname-row .link-btn { margin-top: 0; }
+@media (max-width: 680px) { .outname-row { grid-template-columns: 1fr auto; } .outname-src { grid-column: 1 / -1; } }
